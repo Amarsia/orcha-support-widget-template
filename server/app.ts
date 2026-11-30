@@ -1,0 +1,360 @@
+import { existsSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { Hono } from "hono";
+import type { AgentContentInput, MessageContentInput } from "orchajs";
+
+import { widgetConfig } from "@/config/widget";
+import type { ChatAttachment } from "@/server/lib/chat";
+import { consumeRateLimit } from "@/server/lib/rate-limit";
+import { ConfigurationError, getAssistant } from "@/server/lib/server";
+import {
+  attachmentFromStoredFilePath,
+  resolveVisitorUpload,
+  saveVisitorUpload,
+  UploadError,
+} from "@/server/lib/uploads";
+import { resolveVisitor, responseHeaders } from "@/server/lib/visitor";
+import { widgetCspMiddleware } from "@/server/middleware/widget-csp";
+import { embedScriptResponse } from "@/server/routes/embed";
+
+const encoder = new TextEncoder();
+const event = (value: unknown) => encoder.encode(`${JSON.stringify(value)}\n`);
+
+type AttachmentInput = { id?: unknown };
+
+type HistoryContentPart = {
+  type?: string;
+  text?: string;
+  filePath?: string;
+  fileUri?: string;
+  mimeType?: string;
+};
+
+export const app = new Hono();
+
+app.get("/healthz", (c) => c.json({ ok: true }));
+
+app.get("/embed.js", () => embedScriptResponse());
+
+app.get("/api/config", () =>
+  Response.json(widgetConfig, {
+    headers: {
+      "Access-Control-Allow-Origin": "*",
+      "Cache-Control": "public, max-age=300",
+      "X-Content-Type-Options": "nosniff",
+    },
+  }),
+);
+
+app.post("/api/chat", async (c) => {
+  const visitor = resolveVisitor(c.req.raw);
+  const rate = consumeRateLimit(visitor.id);
+  if (!rate.allowed) {
+    return Response.json(
+      { error: "Too many messages. Please wait a moment." },
+      { status: 429, headers: { "Retry-After": String(rate.retryAfter) } },
+    );
+  }
+
+  let body: { message?: unknown; sessionId?: unknown; attachments?: unknown };
+  try {
+    body = (await c.req.json()) as typeof body;
+  } catch {
+    return Response.json({ error: "Request body must be valid JSON." }, { status: 400 });
+  }
+
+  const message = typeof body.message === "string" ? body.message.trim() : "";
+  const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
+  const rawAttachments = Array.isArray(body.attachments)
+    ? (body.attachments as AttachmentInput[])
+    : [];
+
+  if (message.length > 10_000) {
+    return Response.json({ error: "Message must be at most 10,000 characters." }, { status: 400 });
+  }
+  if (rawAttachments.length > 10) {
+    return Response.json(
+      { error: "At most 10 attachments can be sent per message." },
+      { status: 400 },
+    );
+  }
+  if (!message && rawAttachments.length === 0) {
+    return Response.json(
+      { error: "Please enter a message or attach a file." },
+      { status: 400 },
+    );
+  }
+
+  try {
+    const contentItems: MessageContentInput[] = [];
+    let firstFileName = "";
+
+    for (const item of rawAttachments) {
+      const id = typeof item?.id === "string" ? item.id.trim() : "";
+      if (!id) {
+        return Response.json({ error: "Invalid attachment reference." }, { status: 400 });
+      }
+      const { meta, filePath } = await resolveVisitorUpload(visitor.id, id);
+      if (!firstFileName) firstFileName = meta.name;
+      contentItems.push({
+        type: "file",
+        filePath,
+        mimeType: meta.mimeType,
+      });
+    }
+
+    if (message) {
+      contentItems.push({ type: "text", text: message });
+    }
+
+    const content: AgentContentInput =
+      rawAttachments.length === 0 && message ? message : contentItems;
+
+    const assistant = getAssistant();
+    if (sessionId) {
+      const session = await assistant.get(sessionId);
+      if (session.metadata.visitorId !== visitor.id) {
+        return Response.json({ error: "Conversation not found." }, { status: 404 });
+      }
+    }
+
+    const sessionLabelSource = message || `Attachment: ${firstFileName}`;
+    const execution = sessionId
+      ? assistant.resume(sessionId, { content })
+      : assistant.run({
+          content,
+          name:
+            sessionLabelSource.length > 52
+              ? `${sessionLabelSource.slice(0, 49)}…`
+              : sessionLabelSource,
+          metadata: { visitorId: visitor.id },
+        });
+
+    let closed = false;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const write = (value: unknown) => {
+          if (!closed) controller.enqueue(event(value));
+        };
+        write({ type: "session", sessionId: execution.sessionId });
+        void (async () => {
+          try {
+            for await (const snapshot of execution.stream) write({ type: "snapshot", snapshot });
+            write({ type: "result", result: await execution.result });
+          } catch (error) {
+            write({
+              type: "error",
+              error: error instanceof Error ? error.message : "Response failed.",
+            });
+          } finally {
+            if (!closed) controller.close();
+          }
+        })();
+      },
+      cancel() {
+        closed = true;
+      },
+    });
+    return new Response(stream, {
+      headers: responseHeaders(visitor.setCookie, "application/x-ndjson; charset=utf-8"),
+    });
+  } catch (error) {
+    if (error instanceof UploadError) {
+      return Response.json({ error: error.message }, { status: error.status });
+    }
+    return Response.json(
+      {
+        error:
+          error instanceof ConfigurationError
+            ? error.message
+            : "The assistant could not be started.",
+      },
+      { status: error instanceof ConfigurationError ? 503 : 500 },
+    );
+  }
+});
+
+app.get("/api/sessions", async (c) => {
+  const visitor = resolveVisitor(c.req.raw);
+  try {
+    const sessions = await getAssistant().list({
+      page: 1,
+      pageSize: 50,
+      metadata: { visitorId: visitor.id },
+    });
+    return Response.json(sessions, { headers: responseHeaders(visitor.setCookie) });
+  } catch (error) {
+    return Response.json(
+      {
+        error:
+          error instanceof ConfigurationError
+            ? error.message
+            : "Conversations could not be loaded.",
+      },
+      { status: error instanceof ConfigurationError ? 503 : 500 },
+    );
+  }
+});
+
+app.get("/api/sessions/:sessionId", async (c) => {
+  const sessionId = c.req.param("sessionId");
+  if (!/^ses_[\w-]+$/.test(sessionId)) {
+    return Response.json({ error: "Invalid conversation ID." }, { status: 400 });
+  }
+  const visitor = resolveVisitor(c.req.raw);
+  try {
+    const assistant = getAssistant();
+    const session = await assistant.get(sessionId);
+    if (session.metadata.visitorId !== visitor.id) {
+      return Response.json({ error: "Conversation not found." }, { status: 404 });
+    }
+    const history = await assistant.history(sessionId, { page: 1, pageSize: 100 });
+
+    const items = await Promise.all(
+      (history.items ?? []).map(async (item) => {
+        if (item.type !== "message" || !Array.isArray(item.content)) return item;
+        const attachments: ChatAttachment[] = [];
+        const textParts: HistoryContentPart[] = [];
+
+        for (const rawPart of item.content as HistoryContentPart[]) {
+          if (!rawPart || typeof rawPart !== "object") continue;
+          if (rawPart.type === "file" && typeof rawPart.filePath === "string") {
+            attachments.push(
+              await attachmentFromStoredFilePath(
+                visitor.id,
+                rawPart.filePath,
+                typeof rawPart.mimeType === "string"
+                  ? rawPart.mimeType
+                  : "application/octet-stream",
+              ),
+            );
+          } else if (
+            (rawPart.type === "image" || rawPart.type === "url") &&
+            typeof rawPart.fileUri === "string"
+          ) {
+            attachments.push({
+              name: rawPart.fileUri.split("/").pop() || "Attachment",
+              mimeType:
+                typeof rawPart.mimeType === "string"
+                  ? rawPart.mimeType
+                  : "application/octet-stream",
+              url: rawPart.fileUri,
+            });
+          } else {
+            textParts.push(rawPart);
+          }
+        }
+
+        return {
+          ...item,
+          content: textParts,
+          ...(attachments.length > 0 ? { attachments } : {}),
+        };
+      }),
+    );
+
+    return Response.json({ ...history, items }, { headers: responseHeaders(visitor.setCookie) });
+  } catch (error) {
+    return Response.json(
+      {
+        error:
+          error instanceof ConfigurationError ? error.message : "Conversation could not be loaded.",
+      },
+      { status: error instanceof ConfigurationError ? 503 : 404 },
+    );
+  }
+});
+
+app.post("/api/uploads", async (c) => {
+  const visitor = resolveVisitor(c.req.raw);
+  const rate = consumeRateLimit(visitor.id);
+  if (!rate.allowed) {
+    return Response.json(
+      { error: "Too many uploads. Please wait a moment." },
+      { status: 429, headers: responseHeaders(visitor.setCookie) },
+    );
+  }
+
+  let formData: FormData;
+  try {
+    formData = await c.req.formData();
+  } catch {
+    return Response.json(
+      { error: "Expected multipart/form-data request." },
+      { status: 400, headers: responseHeaders(visitor.setCookie) },
+    );
+  }
+
+  const file = formData.get("file");
+  if (!(file instanceof File)) {
+    return Response.json(
+      { error: "No file provided." },
+      { status: 400, headers: responseHeaders(visitor.setCookie) },
+    );
+  }
+
+  try {
+    const meta = await saveVisitorUpload(visitor.id, file);
+    return Response.json(
+      {
+        id: meta.id,
+        name: meta.name,
+        mimeType: meta.mimeType,
+        size: meta.size,
+        url: `/api/uploads/${encodeURIComponent(meta.id)}`,
+      },
+      { headers: responseHeaders(visitor.setCookie) },
+    );
+  } catch (error) {
+    const status = error instanceof UploadError ? error.status : 500;
+    const message = error instanceof Error ? error.message : "Could not upload file.";
+    return Response.json({ error: message }, { status, headers: responseHeaders(visitor.setCookie) });
+  }
+});
+
+app.get("/api/uploads/:fileId", async (c) => {
+  const fileId = c.req.param("fileId");
+  const visitor = resolveVisitor(c.req.raw);
+
+  try {
+    const { meta, filePath } = await resolveVisitorUpload(visitor.id, fileId);
+    const bytes = await readFile(filePath);
+    const headers = responseHeaders(visitor.setCookie, meta.mimeType);
+    const encodedName = encodeURIComponent(meta.name);
+    headers.set("Content-Disposition", `inline; filename*=UTF-8''${encodedName}`);
+    headers.set("Content-Length", String(bytes.byteLength));
+    return new Response(bytes, { headers });
+  } catch (error) {
+    const status = error instanceof UploadError ? error.status : 404;
+    const message = error instanceof Error ? error.message : "Attachment not found.";
+    return Response.json({ error: message }, { status, headers: responseHeaders(visitor.setCookie) });
+  }
+});
+
+app.use("/widget", widgetCspMiddleware);
+
+const clientRoot = path.resolve(process.cwd(), "dist", "client");
+const indexPath = path.join(clientRoot, "index.html");
+
+if (process.env.NODE_ENV === "production" && existsSync(indexPath)) {
+  const indexHtml = readFileSync(indexPath, "utf8");
+  app.use("/assets/*", async (c, next) => {
+    await next();
+    if (c.res.ok) c.header("Cache-Control", "public, max-age=31536000, immutable");
+  });
+  app.use("/*", async (c, next) => {
+    await next();
+    if (c.res.headers.get("Content-Type")?.includes("text/html")) {
+      c.header("Cache-Control", "no-store");
+    }
+  });
+  app.use("/*", serveStatic({ root: "./dist/client" }));
+  app.get("*", (c) => {
+    const visitor = resolveVisitor(c.req.raw);
+    if (visitor.setCookie) c.header("Set-Cookie", visitor.setCookie);
+    c.header("Cache-Control", "no-store");
+    return c.html(indexHtml);
+  });
+}

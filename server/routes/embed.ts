@@ -1,7 +1,5 @@
 import { widgetConfig } from "@/config/widget";
 
-export const dynamic = "force-dynamic";
-
 function buildEmbedScript(): string {
   const defaults = JSON.stringify({
     name: widgetConfig.name,
@@ -168,7 +166,7 @@ function buildEmbedScript(): string {
 `;
 }
 
-export function GET(): Response {
+export function embedScriptResponse(): Response {
   return new Response(buildEmbedScript(), {
     headers: {
       "Content-Type": "application/javascript; charset=utf-8",

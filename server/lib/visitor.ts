@@ -16,9 +16,11 @@ function sign(id: string): string {
 }
 
 function readCookie(header: string | null): string | undefined {
-  return header?.split(";").map((part) => part.trim()).find((part) =>
-    part.startsWith(`${COOKIE_NAME}=`),
-  )?.slice(COOKIE_NAME.length + 1);
+  return header
+    ?.split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${COOKIE_NAME}=`))
+    ?.slice(COOKIE_NAME.length + 1);
 }
 
 function valid(value: string): string | undefined {
@@ -29,19 +31,31 @@ function valid(value: string): string | undefined {
   return expected.length === received.length && timingSafeEqual(expected, received) ? id : undefined;
 }
 
+const requestVisitors = new WeakMap<Request, { id: string; setCookie?: string }>();
+
 export function resolveVisitor(request: Request): { id: string; setCookie?: string } {
+  const cached = requestVisitors.get(request);
+  if (cached) return cached;
+
   const current = readCookie(request.headers.get("cookie"));
   const id = current ? valid(current) : undefined;
-  if (id) return { id };
+  if (id) {
+    const existing = { id };
+    requestVisitors.set(request, existing);
+    return existing;
+  }
 
   const nextId = randomUUID();
-  const embedded = process.env.NODE_ENV === "production"
-    ? "; SameSite=None; Secure; Partitioned"
-    : "; SameSite=Lax";
-  return {
+  const embedded =
+    process.env.NODE_ENV === "production"
+      ? "; SameSite=None; Secure; Partitioned"
+      : "; SameSite=Lax";
+  const created = {
     id: nextId,
     setCookie: `${COOKIE_NAME}=${encodeURIComponent(`${nextId}.${sign(nextId)}`)}; Path=/; HttpOnly; Max-Age=${MAX_AGE}${embedded}`,
   };
+  requestVisitors.set(request, created);
+  return created;
 }
 
 export function responseHeaders(setCookie?: string, contentType?: string): Headers {

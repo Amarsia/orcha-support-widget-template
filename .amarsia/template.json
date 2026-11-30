@@ -4,7 +4,7 @@
   "name": "Support Chat Widget",
   "description": "A production-ready, self-hosted support chat widget powered directly by server-side OrchaJS with Amarsia cloud storage and inference.",
   "repository": "Amarsia/orcha-support-widget-template",
-  "framework": "nextjs",
+  "framework": "hono",
   "category": "chatbot",
   "agent": {
     "entrypoint": "orcha/index.ts",

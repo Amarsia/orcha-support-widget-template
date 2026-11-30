@@ -1,5 +1,3 @@
-"use client";
-
 import {
   ArrowLeft,
   Check,
@@ -28,7 +26,12 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import type { WidgetConfig } from "@/config/widget";
-import { contentToText, type ChatAttachment, type ChatMessage, type SessionSummary } from "@/lib/chat";
+import {
+  contentToText,
+  type ChatAttachment,
+  type ChatMessage,
+  type SessionSummary,
+} from "@/server/lib/chat";
 
 type Props = { config: WidgetConfig; parentOrigin?: string };
 type StreamEvent = { type?: string; sessionId?: string; snapshot?: unknown; result?: unknown; error?: string };
@@ -107,10 +110,7 @@ function formatDate(dateStr?: string) {
 }
 
 function WidgetLogo({ src, alt, className }: { src: string; alt: string; className: string }) {
-  return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img src={src} alt={alt} className={className} />
-  );
+  return <img src={src} alt={alt} className={className} />;
 }
 
 function AttachmentList({ attachments, align }: { attachments: ChatAttachment[]; align: "end" | "start" }) {
@@ -128,7 +128,6 @@ function AttachmentList({ attachments, align }: { attachments: ChatAttachment[];
               rel="noopener noreferrer"
               className="overflow-hidden rounded-xl border border-[var(--border-default)]"
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={file.url} alt={file.name} className="max-h-56 w-auto max-w-full object-contain" />
             </a>
           );

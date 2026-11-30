@@ -1,16 +1,20 @@
-import { headers } from "next/headers";
-
-import { EmbedSnippet } from "@/components/embed-snippet";
-import { SupportWidget } from "@/components/support-widget";
 import { widgetConfig } from "@/config/widget";
+import { EmbedSnippet } from "./components/embed-snippet";
+import { SupportWidget } from "./components/support-widget";
 
-function requestOrigin(headerStore: Headers): string {
-  const host = headerStore.get("x-forwarded-host") ?? headerStore.get("host");
-  if (!host) return "";
-  const forwarded = headerStore.get("x-forwarded-proto");
-  const local = host.startsWith("localhost") || host.startsWith("127.0.0.1");
-  const proto = forwarded ?? (local ? "http" : "https");
-  return `${proto}://${host}`;
+function resolveParentOrigin(search: string): string | undefined {
+  const params = new URLSearchParams(search);
+  const selected = params.get("parentOrigin");
+  if (!selected) return;
+  try {
+    const url = new URL(selected);
+    return url.protocol === "https:" ||
+      (url.protocol === "http:" && /^(localhost|127\.0\.0\.1)$/.test(url.hostname))
+      ? url.origin
+      : undefined;
+  } catch {
+    return;
+  }
 }
 
 function jsEmbedSnippet(origin: string): string {
@@ -39,8 +43,19 @@ function iframeEmbedSnippet(origin: string): string {
 ></iframe>`;
 }
 
-export default async function HomePage() {
-  const origin = requestOrigin(await headers());
+export function App() {
+  const pathname = typeof window !== "undefined" ? window.location.pathname : "/";
+
+  if (pathname === "/widget") {
+    const parentOrigin = resolveParentOrigin(window.location.search);
+    return (
+      <div className="h-dvh min-h-[480px] w-full min-w-[340px]">
+        <SupportWidget config={widgetConfig} parentOrigin={parentOrigin} />
+      </div>
+    );
+  }
+
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
 
   return (
     <main className="flex min-h-dvh flex-col bg-[#f6f6f6] lg:flex-row">
@@ -48,7 +63,6 @@ export default async function HomePage() {
         <div>
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-black/8">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={widgetConfig.icon} alt={widgetConfig.name} className="h-full w-full object-cover" />
             </div>
             <div className="min-w-0">
@@ -69,7 +83,11 @@ export default async function HomePage() {
         </div>
 
         <p className="mt-8 text-[12px] text-neutral-400">
-          Customize name, icon, accent, and prompts in <code className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[11px] text-neutral-600">config/widget.ts</code>.
+          Customize name, icon, accent, and prompts in{" "}
+          <code className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[11px] text-neutral-600">
+            config/widget.ts
+          </code>
+          .
         </p>
       </aside>
 
