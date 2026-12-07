@@ -23,8 +23,10 @@ export function EmbedSnippet({ jsCode, iframeCode, accent }: Props) {
 
   return (
     <div>
-      <h2 className="text-[16px] font-semibold tracking-tight text-neutral-900">Embed code</h2>
-      <p className="mt-1 text-[13px] leading-relaxed text-neutral-500">
+      <h2 className="hidden text-[16px] font-semibold tracking-tight text-neutral-900 lg:block">
+        Embed code
+      </h2>
+      <p className="text-[13px] leading-relaxed text-neutral-500 lg:mt-1">
         Add this snippet to any page where you want the widget to appear.
       </p>
 

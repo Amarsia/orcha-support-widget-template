@@ -1,14 +1,35 @@
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
 const COOKIE_NAME = "orcha_support_visitor";
 const MAX_AGE = 60 * 60 * 24 * 365;
 
+const FALLBACK_KEY = randomBytes(32).toString("hex");
+let warnedMissingSecret = false;
+
 function secret(): string {
-  const value = process.env.VISITOR_COOKIE_SECRET;
-  if (process.env.NODE_ENV === "production" && (!value || value.length < 32)) {
-    throw new Error("VISITOR_COOKIE_SECRET must be at least 32 characters in production.");
+  const value = process.env.VISITOR_COOKIE_SECRET?.trim();
+  if (value && value.length >= 32) {
+    return value;
   }
-  return value || "development-only-secret-change-before-production";
+  if (value) {
+    return createHash("sha256").update(value).digest("hex");
+  }
+  if (process.env.NODE_ENV === "production") {
+    const projectKey = process.env.AMARSIA_PROJECT_KEY?.trim();
+    if (projectKey) {
+      return createHmac("sha256", "orcha-support-widget-visitor-v1")
+        .update(projectKey)
+        .digest("hex");
+    }
+    if (!warnedMissingSecret) {
+      warnedMissingSecret = true;
+      console.warn(
+        "[support-widget] Neither VISITOR_COOKIE_SECRET nor AMARSIA_PROJECT_KEY is set; using ephemeral signing key.",
+      );
+    }
+    return FALLBACK_KEY;
+  }
+  return "development-only-secret-change-before-production";
 }
 
 function sign(id: string): string {

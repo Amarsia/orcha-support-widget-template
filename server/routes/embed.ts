@@ -57,7 +57,26 @@ function buildEmbedScript(): string {
     frame.title = currentName;
     frame.src = base + "/widget?theme=" + encodeURIComponent(theme) + "&parentOrigin=" + encodeURIComponent(location.origin);
     frame.allow = "clipboard-read; clipboard-write";
-    frame.style.cssText = "display:none;position:fixed;bottom:84px;" + side + ":20px;width:min(" + width + "px,calc(100vw - 24px));height:min(" + height + "px,calc(100dvh - 104px));border:0;border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.2);background:transparent;z-index:2147483646;";
+    frame.style.cssText = "display:none;position:fixed;border:0;border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.2);background:transparent;z-index:2147483646;";
+
+    function syncFrameBounds() {
+      var narrow = window.innerWidth <= 520;
+      if (narrow) {
+        frame.style.left = "12px";
+        frame.style.right = "12px";
+        frame.style.bottom = "80px";
+        frame.style.width = "calc(100vw - 24px)";
+        frame.style.height = "min(" + height + "px, calc(100dvh - 96px))";
+      } else {
+        frame.style[side] = "20px";
+        frame.style[side === "left" ? "right" : "left"] = "auto";
+        frame.style.bottom = "84px";
+        frame.style.width = width + "px";
+        frame.style.height = "min(" + height + "px, calc(100dvh - 104px))";
+      }
+    }
+    syncFrameBounds();
+    window.addEventListener("resize", syncFrameBounds);
 
     var button = document.createElement("button");
     button.type = "button";
@@ -146,7 +165,12 @@ function buildEmbedScript(): string {
     instance = {
       open: function () { setOpen(true); },
       close: function () { setOpen(false); },
-      destroy: function () { frame.remove(); button.remove(); instance = null; }
+      destroy: function () {
+        window.removeEventListener("resize", syncFrameBounds);
+        frame.remove();
+        button.remove();
+        instance = null;
+      }
     };
     return instance;
   }

@@ -67,7 +67,9 @@ Choose either **Amarsia AI Gateway** (includes free credits, cloud session stora
 
 ```dotenv
 AMARSIA_PROJECT_KEY=your_project_key
-VISITOR_COOKIE_SECRET=replace-with-at-least-32-random-characters
+
+# Optional: custom HMAC secret for visitor cookies (derived from AMARSIA_PROJECT_KEY if omitted)
+# VISITOR_COOKIE_SECRET=replace-with-at-least-32-random-characters
 
 # Comma-separated origins allowed to frame /widget in production
 # WIDGET_ALLOWED_ORIGINS=https://www.example.com,https://app.example.com
@@ -220,7 +222,7 @@ web/
 ## Security & Deployment
 
 - **Origin lock**: Set `WIDGET_ALLOWED_ORIGINS` in production (for example `https://www.example.com,https://app.example.com`) so only your domains can frame `/widget` via CSP `frame-ancestors`.
-- **Cookie secret**: Always set a unique `VISITOR_COOKIE_SECRET` (32+ characters) in production.
+- **Cookie secret**: Optional `VISITOR_COOKIE_SECRET` lets you set or rotate a dedicated HMAC key for visitor cookies; if omitted, a stable key is derived from `AMARSIA_PROJECT_KEY`.
 - **Rate limiting**: `server/lib/rate-limit.ts` is process-local for single-instance deployments; swap in Redis/Upstash if running multiple replicas.
 - **Docker**:
 

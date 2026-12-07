@@ -161,6 +161,14 @@ function AttachmentList({ attachments, align }: { attachments: ChatAttachment[];
   );
 }
 
+async function readJson<T>(response: Response): Promise<T | null> {
+  try {
+    return (await response.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
 export function SupportWidget({ config, parentOrigin }: Props) {
   const [sessionId, setSessionId] = useState<string>();
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
@@ -185,9 +193,9 @@ export function SupportWidget({ config, parentOrigin }: Props) {
   const refresh = useCallback(async () => {
     try {
       const response = await fetch("/api/sessions", { cache: "no-store" });
-      const data = await response.json() as { items?: SessionSummary[]; error?: string };
-      if (!response.ok) throw new Error(data.error);
-      setSessions(data.items ?? []);
+      const data = await readJson<{ items?: SessionSummary[]; error?: string }>(response);
+      if (!response.ok) throw new Error(data?.error || "Could not load conversations.");
+      setSessions(data?.items ?? []);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not load conversations.");
     }
@@ -197,9 +205,9 @@ export function SupportWidget({ config, parentOrigin }: Props) {
     let active = true;
     fetch("/api/sessions", { cache: "no-store" })
       .then(async (response) => {
-        const data = (await response.json()) as { items?: SessionSummary[]; error?: string };
-        if (!response.ok) throw new Error(data.error);
-        if (active) setSessions(data.items ?? []);
+        const data = await readJson<{ items?: SessionSummary[]; error?: string }>(response);
+        if (!response.ok) throw new Error(data?.error || "Could not load conversations.");
+        if (active) setSessions(data?.items ?? []);
       })
       .catch((reason) => {
         if (active) {
@@ -247,12 +255,12 @@ export function SupportWidget({ config, parentOrigin }: Props) {
     setError(undefined);
     try {
       const response = await fetch(`/api/sessions/${encodeURIComponent(id)}`, { cache: "no-store" });
-      const data = await response.json() as {
+      const data = await readJson<{
         items?: Array<{ id?: string; type?: string; role?: "user" | "assistant"; content?: unknown; attachments?: ChatAttachment[] }>;
         error?: string;
-      };
-      if (!response.ok) throw new Error(data.error);
-      setMessages((data.items ?? []).flatMap((item) => item.type === "message" && item.role ? [{
+      }>(response);
+      if (!response.ok) throw new Error(data?.error || "Could not load this conversation.");
+      setMessages((data?.items ?? []).flatMap((item) => item.type === "message" && item.role ? [{
         id: item.id || crypto.randomUUID(),
         role: item.role,
         content: contentToText(item.content),
@@ -294,15 +302,15 @@ export function SupportWidget({ config, parentOrigin }: Props) {
           method: "POST",
           body: formData,
         });
-        const data = await response.json() as {
+        const data = await readJson<{
           id?: string;
           name?: string;
           mimeType?: string;
           url?: string;
           error?: string;
-        };
-        if (!response.ok || !data.id) {
-          throw new Error(data.error || "Upload failed.");
+        }>(response);
+        if (!response.ok || !data?.id) {
+          throw new Error(data?.error || "Upload failed.");
         }
         setAttachments((current) =>
           current.map((item) =>
@@ -557,7 +565,7 @@ export function SupportWidget({ config, parentOrigin }: Props) {
             </div>
           )}
 
-          <div className="shrink-0 px-4 pt-2 pb-3">
+          <div className="shrink-0 px-3 pt-2 pb-[max(12px,env(safe-area-inset-bottom))] sm:px-4">
             {error ? <div className="mb-2 rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-[12px] text-red-600">{error}</div> : null}
 
             {attachments.length > 0 ? (
