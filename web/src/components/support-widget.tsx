@@ -109,8 +109,26 @@ function formatDate(dateStr?: string) {
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-function WidgetLogo({ src, alt, className }: { src: string; alt: string; className: string }) {
-  return <img src={src} alt={alt} className={className} />;
+export function WidgetLogo({ src, alt, className }: { src: string; alt: string; className: string }) {
+  if (src === "/widget-mark.svg") {
+    return (
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox="0 0 64 64"
+        role={alt ? "img" : undefined}
+        aria-label={alt || undefined}
+        aria-hidden={alt ? undefined : true}
+        className={className}
+      >
+        <rect width="64" height="64" rx="18" fill="var(--interactive-primary, #5b5bd6)" />
+        <path d="M18 20h28v19H30l-9 7v-7h-3z" fill="#fff" />
+        <circle cx="26" cy="30" r="2" fill="var(--interactive-primary, #5b5bd6)" />
+        <circle cx="32" cy="30" r="2" fill="var(--interactive-primary, #5b5bd6)" />
+        <circle cx="38" cy="30" r="2" fill="var(--interactive-primary, #5b5bd6)" />
+      </svg>
+    );
+  }
+  return <img src={src} alt={alt} decoding="sync" className={className} />;
 }
 
 function AttachmentList({ attachments, align }: { attachments: ChatAttachment[]; align: "end" | "start" }) {

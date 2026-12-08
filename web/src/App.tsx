@@ -3,7 +3,7 @@ import { useState } from "react";
 
 import { widgetConfig } from "@/config/widget";
 import { EmbedSnippet } from "./components/embed-snippet";
-import { SupportWidget } from "./components/support-widget";
+import { SupportWidget, WidgetLogo } from "./components/support-widget";
 
 function resolveParentOrigin(search: string): string | undefined {
   const params = new URLSearchParams(search);
@@ -88,7 +88,7 @@ export function App() {
         <div className="min-w-0">
           <div className="hidden items-center gap-3 lg:flex">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-black/8">
-              <img src={widgetConfig.icon} alt={widgetConfig.name} className="h-full w-full object-cover" />
+              <WidgetLogo src={widgetConfig.icon} alt={widgetConfig.name} className="h-full w-full object-cover" />
             </div>
             <div className="min-w-0">
               <h1 className="truncate text-[17px] font-semibold tracking-tight text-neutral-900">
