@@ -120,7 +120,7 @@ export function WidgetLogo({ src, alt, className }: { src: string; alt: string; 
         aria-hidden={alt ? undefined : true}
         className={className}
       >
-        <rect width="64" height="64" rx="18" fill="var(--interactive-primary, #5b5bd6)" />
+        <rect width="64" height="64" rx="32" fill="var(--interactive-primary, #5b5bd6)" />
         <path d="M18 20h28v19H30l-9 7v-7h-3z" fill="#fff" />
         <circle cx="26" cy="30" r="2" fill="var(--interactive-primary, #5b5bd6)" />
         <circle cx="32" cy="30" r="2" fill="var(--interactive-primary, #5b5bd6)" />
@@ -457,7 +457,7 @@ export function SupportWidget({ config, parentOrigin }: Props) {
               <ArrowLeft className="h-4 w-4" />
             </button>
           ) : (
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white shadow-sm ring-1 ring-black/5">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-white shadow-sm ring-1 ring-black/5">
               <WidgetLogo src={config.icon} alt={config.name} className="h-full w-full object-cover" />
             </div>
           )}
@@ -515,7 +515,7 @@ export function SupportWidget({ config, parentOrigin }: Props) {
           ) : empty ? (
             <div className="flex flex-1 flex-col overflow-hidden px-5">
               <div className="flex flex-1 flex-col items-center justify-center py-6 text-center">
-                <div className="mb-4 flex h-14 w-14 items-center justify-center overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-black/8">
+                <div className="mb-4 flex h-14 w-14 items-center justify-center overflow-hidden rounded-full bg-white shadow-sm ring-1 ring-black/8">
                   <WidgetLogo src={config.icon} alt={config.name} className="h-full w-full object-cover" />
                 </div>
                 <h1 className="text-[20px] font-semibold tracking-tight text-neutral-900">{config.name}</h1>

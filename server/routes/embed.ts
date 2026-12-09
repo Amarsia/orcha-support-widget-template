@@ -49,7 +49,8 @@ function buildEmbedScript(): string {
     var side = position === "bottom-left" ? "left" : "right";
     var open = false;
     var currentName = DEFAULTS.name || "Support chat";
-    var currentLabel = DEFAULTS.launcherLabel || ("Open " + currentName);
+    var customLabel = typeof options.launcherLabel === "string" ? options.launcherLabel.trim() : "";
+    var currentLabel = customLabel || (typeof DEFAULTS.launcherLabel === "string" ? DEFAULTS.launcherLabel.trim() : "");
     var currentIcon = resolveIconUrl(base, options.icon || DEFAULTS.icon);
 
     var frame = document.createElement("iframe");
@@ -64,9 +65,9 @@ function buildEmbedScript(): string {
       if (narrow) {
         frame.style.left = "12px";
         frame.style.right = "12px";
-        frame.style.bottom = "80px";
+        frame.style.bottom = "82px";
         frame.style.width = "calc(100vw - 24px)";
-        frame.style.height = "min(" + height + "px, calc(100dvh - 96px))";
+        frame.style.height = "min(" + height + "px, calc(100dvh - 98px))";
       } else {
         frame.style[side] = "20px";
         frame.style[side === "left" ? "right" : "left"] = "auto";
@@ -78,12 +79,16 @@ function buildEmbedScript(): string {
     syncFrameBounds();
     window.addEventListener("resize", syncFrameBounds);
 
+    var labelBubble = document.createElement("button");
+    labelBubble.type = "button";
+    labelBubble.style.cssText = "position:fixed;bottom:82px;" + side + ":20px;border:1px solid rgba(0,0,0,.06);border-radius:9999px;padding:9px 15px;cursor:pointer;background:#fff;color:#111827;box-shadow:0 6px 24px rgba(0,0,0,.14);z-index:2147483647;font:500 13.5px/1.2 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;white-space:nowrap;letter-spacing:-0.01em;transition:transform .15s ease,box-shadow .15s ease;";
+
     var button = document.createElement("button");
     button.type = "button";
     button.setAttribute("aria-expanded", "false");
     button.setAttribute("aria-controls", "orcha-support-frame");
-    button.setAttribute("aria-label", currentLabel);
-    button.style.cssText = "position:fixed;bottom:20px;" + side + ":20px;width:52px;height:52px;border:0;border-radius:16px;padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center;overflow:hidden;color:#fff;background:" + (/^#[0-9a-f]{6}$/i.test(DEFAULTS.accent) ? DEFAULTS.accent : "#5b5bd6") + ";box-shadow:0 8px 28px rgba(0,0,0,.22);z-index:2147483647;font:500 24px/1 system-ui;transition:transform .15s ease,box-shadow .15s ease;";
+    button.setAttribute("aria-label", currentLabel || ("Open " + currentName));
+    button.style.cssText = "position:fixed;bottom:20px;" + side + ":20px;width:52px;height:52px;border:0;border-radius:9999px;padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center;overflow:hidden;color:#fff;background:" + (/^#[0-9a-f]{6}$/i.test(DEFAULTS.accent) ? DEFAULTS.accent : "#5b5bd6") + ";box-shadow:0 8px 28px rgba(0,0,0,.22);z-index:2147483647;font:500 24px/1 system-ui;transition:transform .15s ease,box-shadow .15s ease;";
 
     var iconImg = document.createElement("img");
     iconImg.alt = currentName;
@@ -96,17 +101,26 @@ function buildEmbedScript(): string {
     function syncButtonVisual() {
       if (open) {
         iconImg.style.display = "none";
+        closeGlyph.textContent = "×";
         closeGlyph.style.display = "block";
-      } else if (currentIcon) {
-        if (iconImg.src !== currentIcon) iconImg.src = currentIcon;
-        iconImg.style.display = "block";
-        closeGlyph.style.display = "none";
+        labelBubble.style.display = "none";
       } else {
-        iconImg.style.display = "none";
-        closeGlyph.textContent = "✦";
-        closeGlyph.style.display = "block";
+        if (currentIcon) {
+          if (iconImg.src !== currentIcon) iconImg.src = currentIcon;
+          iconImg.style.display = "block";
+          closeGlyph.style.display = "none";
+        } else {
+          iconImg.style.display = "none";
+          closeGlyph.textContent = "✦";
+          closeGlyph.style.display = "block";
+        }
+        if (currentLabel) {
+          labelBubble.textContent = currentLabel;
+          labelBubble.style.display = "block";
+        } else {
+          labelBubble.style.display = "none";
+        }
       }
-      if (!open) closeGlyph.textContent = "×";
     }
 
     button.appendChild(iconImg);
@@ -120,8 +134,8 @@ function buildEmbedScript(): string {
         frame.title = cfg.name;
         iconImg.alt = cfg.name;
       }
-      if (typeof cfg.launcherLabel === "string" && cfg.launcherLabel) {
-        currentLabel = cfg.launcherLabel;
+      if (typeof cfg.launcherLabel === "string" && !customLabel) {
+        currentLabel = cfg.launcherLabel.trim();
       }
       if (typeof cfg.accent === "string" && /^#[0-9a-f]{6}$/i.test(cfg.accent)) {
         button.style.background = cfg.accent;
@@ -129,7 +143,7 @@ function buildEmbedScript(): string {
       if (typeof cfg.icon === "string" && cfg.icon && !options.icon) {
         currentIcon = resolveIconUrl(base, cfg.icon);
       }
-      button.setAttribute("aria-label", open ? ("Close " + currentName) : currentLabel);
+      button.setAttribute("aria-label", open ? ("Close " + currentName) : (currentLabel || ("Open " + currentName)));
       syncButtonVisual();
     }
 
@@ -137,11 +151,12 @@ function buildEmbedScript(): string {
       open = value;
       frame.style.display = open ? "block" : "none";
       button.setAttribute("aria-expanded", String(open));
-      button.setAttribute("aria-label", open ? ("Close " + currentName) : currentLabel);
+      button.setAttribute("aria-label", open ? ("Close " + currentName) : (currentLabel || ("Open " + currentName)));
       syncButtonVisual();
       if (open) frame.focus();
     }
     button.addEventListener("click", function () { setOpen(!open); });
+    labelBubble.addEventListener("click", function () { setOpen(true); });
 
     window.addEventListener("message", function (event) {
       if (event.origin !== base || event.source !== frame.contentWindow || !event.data) return;
@@ -153,6 +168,7 @@ function buildEmbedScript(): string {
 
     function mount() {
       if (!frame.isConnected) document.body.appendChild(frame);
+      if (!labelBubble.isConnected) document.body.appendChild(labelBubble);
       if (!button.isConnected) document.body.appendChild(button);
     }
     if (document.body) mount();
@@ -168,6 +184,7 @@ function buildEmbedScript(): string {
       destroy: function () {
         window.removeEventListener("resize", syncFrameBounds);
         frame.remove();
+        labelBubble.remove();
         button.remove();
         instance = null;
       }
@@ -183,7 +200,8 @@ function buildEmbedScript(): string {
       width: scriptElement.dataset.width,
       height: scriptElement.dataset.height,
       theme: scriptElement.dataset.theme,
-      icon: scriptElement.dataset.icon
+      icon: scriptElement.dataset.icon,
+      launcherLabel: scriptElement.dataset.launcherLabel
     });
   }
 })();

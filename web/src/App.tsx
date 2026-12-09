@@ -87,7 +87,7 @@ export function App() {
       >
         <div className="min-w-0">
           <div className="hidden items-center gap-3 lg:flex">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-black/8">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-white shadow-sm ring-1 ring-black/8">
               <WidgetLogo src={widgetConfig.icon} alt={widgetConfig.name} className="h-full w-full object-cover" />
             </div>
             <div className="min-w-0">
