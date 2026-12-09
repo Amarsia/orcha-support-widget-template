@@ -165,9 +165,11 @@ app.post("/api/chat", async (c) => {
         closed = true;
       },
     });
-    return new Response(stream, {
-      headers: responseHeaders(visitor.setCookie, "application/x-ndjson; charset=utf-8"),
-    });
+    const headers = responseHeaders(visitor.setCookie, "application/x-ndjson; charset=utf-8");
+    headers.set("Cache-Control", "no-cache, no-store, no-transform");
+    headers.set("X-Accel-Buffering", "no");
+    headers.set("Connection", "keep-alive");
+    return new Response(stream, { headers });
   } catch (error) {
     if (error instanceof UploadError) {
       return Response.json({ error: error.message }, { status: error.status });
