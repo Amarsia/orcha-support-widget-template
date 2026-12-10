@@ -2,11 +2,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { AgentContentInput, MessageContentInput } from "orchajs";
 
 import { widgetConfig } from "@/config/widget";
 import type { ChatAttachment } from "@/server/lib/chat";
+import { applyHtmlMeta, requestOrigin } from "@/server/lib/html-meta";
 import { consumeRateLimit } from "@/server/lib/rate-limit";
 import { ConfigurationError, getAssistant } from "@/server/lib/server";
 import {
@@ -350,6 +351,19 @@ const indexPath = path.join(clientRoot, "index.html");
 
 if (process.env.NODE_ENV === "production" && existsSync(indexPath)) {
   const indexHtml = readFileSync(indexPath, "utf8");
+  const renderAppHtml = (c: Context) => {
+    const visitor = resolveVisitor(c.req.raw);
+    if (visitor.setCookie) c.header("Set-Cookie", visitor.setCookie);
+    c.header("Cache-Control", "no-store");
+    return c.html(
+      applyHtmlMeta(indexHtml, {
+        title: widgetConfig.name,
+        description: widgetConfig.description,
+        icon: widgetConfig.icon,
+        origin: requestOrigin(c.req.raw),
+      }),
+    );
+  };
   app.use("/assets/*", async (c, next) => {
     await next();
     if (c.res.ok) c.header("Cache-Control", "public, max-age=31536000, immutable");
@@ -363,11 +377,8 @@ if (process.env.NODE_ENV === "production" && existsSync(indexPath)) {
       c.header("Cache-Control", "public, max-age=86400");
     }
   });
+  app.get("/", renderAppHtml);
+  app.get("/index.html", renderAppHtml);
   app.use("/*", serveStatic({ root: "./dist/client" }));
-  app.get("*", (c) => {
-    const visitor = resolveVisitor(c.req.raw);
-    if (visitor.setCookie) c.header("Set-Cookie", visitor.setCookie);
-    c.header("Cache-Control", "no-store");
-    return c.html(indexHtml);
-  });
+  app.get("*", renderAppHtml);
 }
