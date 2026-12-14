@@ -61,9 +61,11 @@ app.post("/api/chat", async (c) => {
   const visitor = resolveVisitor(c.req.raw);
   const rate = consumeRateLimit(visitor.id);
   if (!rate.allowed) {
+    const headers = responseHeaders(visitor);
+    headers.set("Retry-After", String(rate.retryAfter));
     return Response.json(
       { error: "Too many messages. Please wait a moment." },
-      { status: 429, headers: { "Retry-After": String(rate.retryAfter) } },
+      { status: 429, headers },
     );
   }
 
@@ -71,7 +73,10 @@ app.post("/api/chat", async (c) => {
   try {
     body = (await c.req.json()) as typeof body;
   } catch {
-    return Response.json({ error: "Request body must be valid JSON." }, { status: 400 });
+    return Response.json(
+      { error: "Request body must be valid JSON." },
+      { status: 400, headers: responseHeaders(visitor) },
+    );
   }
 
   const message = typeof body.message === "string" ? body.message.trim() : "";
@@ -81,18 +86,21 @@ app.post("/api/chat", async (c) => {
     : [];
 
   if (message.length > 10_000) {
-    return Response.json({ error: "Message must be at most 10,000 characters." }, { status: 400 });
+    return Response.json(
+      { error: "Message must be at most 10,000 characters." },
+      { status: 400, headers: responseHeaders(visitor) },
+    );
   }
   if (rawAttachments.length > 10) {
     return Response.json(
       { error: "At most 10 attachments can be sent per message." },
-      { status: 400 },
+      { status: 400, headers: responseHeaders(visitor) },
     );
   }
   if (!message && rawAttachments.length === 0) {
     return Response.json(
       { error: "Please enter a message or attach a file." },
-      { status: 400 },
+      { status: 400, headers: responseHeaders(visitor) },
     );
   }
 
@@ -103,7 +111,10 @@ app.post("/api/chat", async (c) => {
     for (const item of rawAttachments) {
       const id = typeof item?.id === "string" ? item.id.trim() : "";
       if (!id) {
-        return Response.json({ error: "Invalid attachment reference." }, { status: 400 });
+        return Response.json(
+          { error: "Invalid attachment reference." },
+          { status: 400, headers: responseHeaders(visitor) },
+        );
       }
       const { meta, filePath } = await resolveVisitorUpload(visitor.id, id);
       if (!firstFileName) firstFileName = meta.name;
@@ -125,7 +136,10 @@ app.post("/api/chat", async (c) => {
     if (sessionId) {
       const session = await assistant.get(sessionId);
       if (session.metadata.visitorId !== visitor.id) {
-        return Response.json({ error: "Conversation not found." }, { status: 404 });
+        return Response.json(
+          { error: "Conversation not found." },
+          { status: 404, headers: responseHeaders(visitor) },
+        );
       }
     }
 
@@ -166,14 +180,17 @@ app.post("/api/chat", async (c) => {
         closed = true;
       },
     });
-    const headers = responseHeaders(visitor.setCookie, "application/x-ndjson; charset=utf-8");
+    const headers = responseHeaders(visitor, "application/x-ndjson; charset=utf-8");
     headers.set("Cache-Control", "no-cache, no-store, no-transform");
     headers.set("X-Accel-Buffering", "no");
     headers.set("Connection", "keep-alive");
     return new Response(stream, { headers });
   } catch (error) {
     if (error instanceof UploadError) {
-      return Response.json({ error: error.message }, { status: error.status });
+      return Response.json(
+        { error: error.message },
+        { status: error.status, headers: responseHeaders(visitor) },
+      );
     }
     return Response.json(
       {
@@ -182,7 +199,10 @@ app.post("/api/chat", async (c) => {
             ? error.message
             : "The assistant could not be started.",
       },
-      { status: error instanceof ConfigurationError ? 503 : 500 },
+      {
+        status: error instanceof ConfigurationError ? 503 : 500,
+        headers: responseHeaders(visitor),
+      },
     );
   }
 });
@@ -195,7 +215,7 @@ app.get("/api/sessions", async (c) => {
       pageSize: 50,
       metadata: { visitorId: visitor.id },
     });
-    return Response.json(sessions, { headers: responseHeaders(visitor.setCookie) });
+    return Response.json(sessions, { headers: responseHeaders(visitor) });
   } catch (error) {
     return Response.json(
       {
@@ -204,22 +224,31 @@ app.get("/api/sessions", async (c) => {
             ? error.message
             : "Conversations could not be loaded.",
       },
-      { status: error instanceof ConfigurationError ? 503 : 500 },
+      {
+        status: error instanceof ConfigurationError ? 503 : 500,
+        headers: responseHeaders(visitor),
+      },
     );
   }
 });
 
 app.get("/api/sessions/:sessionId", async (c) => {
+  const visitor = resolveVisitor(c.req.raw);
   const sessionId = c.req.param("sessionId");
   if (!/^ses_[\w-]+$/.test(sessionId)) {
-    return Response.json({ error: "Invalid conversation ID." }, { status: 400 });
+    return Response.json(
+      { error: "Invalid conversation ID." },
+      { status: 400, headers: responseHeaders(visitor) },
+    );
   }
-  const visitor = resolveVisitor(c.req.raw);
   try {
     const assistant = getAssistant();
     const session = await assistant.get(sessionId);
     if (session.metadata.visitorId !== visitor.id) {
-      return Response.json({ error: "Conversation not found." }, { status: 404 });
+      return Response.json(
+        { error: "Conversation not found." },
+        { status: 404, headers: responseHeaders(visitor) },
+      );
     }
     const history = await assistant.history(sessionId, { page: 1, pageSize: 100 });
 
@@ -266,14 +295,17 @@ app.get("/api/sessions/:sessionId", async (c) => {
       }),
     );
 
-    return Response.json({ ...history, items }, { headers: responseHeaders(visitor.setCookie) });
+    return Response.json({ ...history, items }, { headers: responseHeaders(visitor) });
   } catch (error) {
     return Response.json(
       {
         error:
           error instanceof ConfigurationError ? error.message : "Conversation could not be loaded.",
       },
-      { status: error instanceof ConfigurationError ? 503 : 404 },
+      {
+        status: error instanceof ConfigurationError ? 503 : 404,
+        headers: responseHeaders(visitor),
+      },
     );
   }
 });
@@ -284,7 +316,7 @@ app.post("/api/uploads", async (c) => {
   if (!rate.allowed) {
     return Response.json(
       { error: "Too many uploads. Please wait a moment." },
-      { status: 429, headers: responseHeaders(visitor.setCookie) },
+      { status: 429, headers: responseHeaders(visitor) },
     );
   }
 
@@ -294,7 +326,7 @@ app.post("/api/uploads", async (c) => {
   } catch {
     return Response.json(
       { error: "Expected multipart/form-data request." },
-      { status: 400, headers: responseHeaders(visitor.setCookie) },
+      { status: 400, headers: responseHeaders(visitor) },
     );
   }
 
@@ -302,7 +334,7 @@ app.post("/api/uploads", async (c) => {
   if (!(file instanceof File)) {
     return Response.json(
       { error: "No file provided." },
-      { status: 400, headers: responseHeaders(visitor.setCookie) },
+      { status: 400, headers: responseHeaders(visitor) },
     );
   }
 
@@ -316,12 +348,12 @@ app.post("/api/uploads", async (c) => {
         size: meta.size,
         url: `/api/uploads/${encodeURIComponent(meta.id)}`,
       },
-      { headers: responseHeaders(visitor.setCookie) },
+      { headers: responseHeaders(visitor) },
     );
   } catch (error) {
     const status = error instanceof UploadError ? error.status : 500;
     const message = error instanceof Error ? error.message : "Could not upload file.";
-    return Response.json({ error: message }, { status, headers: responseHeaders(visitor.setCookie) });
+    return Response.json({ error: message }, { status, headers: responseHeaders(visitor) });
   }
 });
 
@@ -332,7 +364,7 @@ app.get("/api/uploads/:fileId", async (c) => {
   try {
     const { meta, filePath } = await resolveVisitorUpload(visitor.id, fileId);
     const bytes = await readFile(filePath);
-    const headers = responseHeaders(visitor.setCookie, meta.mimeType);
+    const headers = responseHeaders(visitor, meta.mimeType);
     const encodedName = encodeURIComponent(meta.name);
     headers.set("Content-Disposition", `inline; filename*=UTF-8''${encodedName}`);
     headers.set("Content-Length", String(bytes.byteLength));
@@ -340,7 +372,7 @@ app.get("/api/uploads/:fileId", async (c) => {
   } catch (error) {
     const status = error instanceof UploadError ? error.status : 404;
     const message = error instanceof Error ? error.message : "Attachment not found.";
-    return Response.json({ error: message }, { status, headers: responseHeaders(visitor.setCookie) });
+    return Response.json({ error: message }, { status, headers: responseHeaders(visitor) });
   }
 });
 
@@ -354,6 +386,7 @@ if (process.env.NODE_ENV === "production" && existsSync(indexPath)) {
   const renderAppHtml = (c: Context) => {
     const visitor = resolveVisitor(c.req.raw);
     if (visitor.setCookie) c.header("Set-Cookie", visitor.setCookie);
+    c.header("X-Orcha-Visitor-Id", visitor.token);
     c.header("Cache-Control", "no-store");
     return c.html(
       applyHtmlMeta(indexHtml, {

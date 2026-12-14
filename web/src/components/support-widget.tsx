@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   ArrowLeft,
   Check,
   FileText,
@@ -7,6 +8,7 @@ import {
   Loader2,
   MessageSquarePlus,
   Paperclip,
+  RotateCcw,
   Send,
   Sparkles,
   X,
@@ -32,6 +34,36 @@ import {
   type ChatMessage,
   type SessionSummary,
 } from "@/server/lib/chat";
+
+const VISITOR_STORAGE_KEY = "orcha_visitor_token";
+
+function readStoredVisitorToken(): string | null {
+  try {
+    return window.sessionStorage.getItem(VISITOR_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredVisitorToken(token: string | null) {
+  if (!token) return;
+  try {
+    window.sessionStorage.setItem(VISITOR_STORAGE_KEY, token);
+  } catch {
+    // Ignore storage errors inside restricted iframes
+  }
+}
+
+async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  const token = readStoredVisitorToken();
+  if (token && !headers.has("X-Orcha-Visitor-Id")) {
+    headers.set("X-Orcha-Visitor-Id", token);
+  }
+  const response = await fetch(input, { ...init, headers });
+  writeStoredVisitorToken(response.headers.get("x-orcha-visitor-id"));
+  return response;
+}
 
 type Props = { config: WidgetConfig; parentOrigin?: string };
 type StreamEvent = { type?: string; sessionId?: string; snapshot?: unknown; result?: unknown; error?: string };
@@ -210,7 +242,7 @@ export function SupportWidget({ config, parentOrigin }: Props) {
 
   const refresh = useCallback(async () => {
     try {
-      const response = await fetch("/api/sessions", { cache: "no-store" });
+      const response = await apiFetch("/api/sessions", { cache: "no-store" });
       const data = await readJson<{ items?: SessionSummary[]; error?: string }>(response);
       if (!response.ok) throw new Error(data?.error || "Could not load conversations.");
       setSessions(data?.items ?? []);
@@ -221,7 +253,7 @@ export function SupportWidget({ config, parentOrigin }: Props) {
 
   useEffect(() => {
     let active = true;
-    fetch("/api/sessions", { cache: "no-store" })
+    apiFetch("/api/sessions", { cache: "no-store" })
       .then(async (response) => {
         const data = await readJson<{ items?: SessionSummary[]; error?: string }>(response);
         if (!response.ok) throw new Error(data?.error || "Could not load conversations.");
@@ -272,7 +304,7 @@ export function SupportWidget({ config, parentOrigin }: Props) {
     setOpening(true);
     setError(undefined);
     try {
-      const response = await fetch(`/api/sessions/${encodeURIComponent(id)}`, { cache: "no-store" });
+      const response = await apiFetch(`/api/sessions/${encodeURIComponent(id)}`, { cache: "no-store" });
       const data = await readJson<{
         items?: Array<{ id?: string; type?: string; role?: "user" | "assistant"; content?: unknown; attachments?: ChatAttachment[] }>;
         error?: string;
@@ -316,7 +348,7 @@ export function SupportWidget({ config, parentOrigin }: Props) {
       try {
         const formData = new FormData();
         formData.append("file", file);
-        const response = await fetch("/api/uploads", {
+        const response = await apiFetch("/api/uploads", {
           method: "POST",
           body: formData,
         });
@@ -363,6 +395,61 @@ export function SupportWidget({ config, parentOrigin }: Props) {
   const hasUploading = attachments.some((item) => item.uploading);
   const canSend = (input.trim().length > 0 || readyAttachments.length > 0) && !sending && !hasUploading;
 
+  const streamTurn = async (
+    assistantId: string,
+    payload: { message: string; sessionId?: string; attachments: Array<{ id?: string }> },
+  ) => {
+    setError(undefined);
+    setSending(true);
+    const update = (patch: Partial<ChatMessage>) =>
+      setMessages((current) =>
+        current.map((item) => (item.id === assistantId ? { ...item, ...patch } : item)),
+      );
+
+    try {
+      const response = await apiFetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!response.ok || !response.body) {
+        const data = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || "Support is unavailable.");
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let final = "";
+      const handle = (item: StreamEvent) => {
+        if (item.type === "session" && item.sessionId) setSessionId(item.sessionId);
+        if (item.type === "snapshot" || item.type === "result") {
+          const text = output(item.type === "snapshot" ? item.snapshot : item.result);
+          if (text) {
+            final = text;
+            update({ content: text });
+          }
+        }
+        if (item.type === "error") throw new Error(item.error || "Response failed.");
+      };
+      while (true) {
+        const { done, value } = await reader.read();
+        buffer += decoder.decode(value, { stream: !done });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) if (line.trim()) handle(JSON.parse(line) as StreamEvent);
+        if (done) break;
+      }
+      if (buffer.trim()) handle(JSON.parse(buffer) as StreamEvent);
+      if (!final) throw new Error("The assistant returned an empty response.");
+    } catch (reason) {
+      update({ error: reason instanceof Error ? reason.message : "Response failed." });
+    } finally {
+      update({ pending: false });
+      setSending(false);
+      void refresh();
+    }
+  };
+
   const send = async (raw: string) => {
     const message = raw.trim();
     if ((!message && readyAttachments.length === 0) || sending || hasUploading) return;
@@ -388,55 +475,43 @@ export function SupportWidget({ config, parentOrigin }: Props) {
     setInput("");
     setAttachments([]);
     if (inputRef.current) inputRef.current.style.height = "auto";
-    setError(undefined);
-    setSending(true);
-    const update = (content: string) => setMessages((current) => current.map((item) =>
-      item.id === assistantId ? { ...item, content } : item,
-    ));
-    try {
-      const response = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message,
-          sessionId,
-          attachments: attachmentsToSend.map((item) => ({ id: item.id })),
-        }),
-      });
-      if (!response.ok || !response.body) {
-        const data = await response.json().catch(() => ({})) as { error?: string };
-        throw new Error(data.error || "Support is unavailable.");
+
+    await streamTurn(assistantId, {
+      message,
+      sessionId,
+      attachments: attachmentsToSend.map((item) => ({ id: item.id })),
+    });
+  };
+
+  const retryMessage = async (assistantIndex: number) => {
+    if (sending) return;
+    const target = messages[assistantIndex];
+    if (!target || target.role !== "assistant") return;
+
+    let lastUser: ChatMessage | undefined;
+    for (let i = assistantIndex - 1; i >= 0; i -= 1) {
+      if (messages[i].role === "user") {
+        lastUser = messages[i];
+        break;
       }
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let final = "";
-      const handle = (item: StreamEvent) => {
-        if (item.type === "session" && item.sessionId) setSessionId(item.sessionId);
-        if (item.type === "snapshot" || item.type === "result") {
-          const text = output(item.type === "snapshot" ? item.snapshot : item.result);
-          if (text) { final = text; update(text); }
-        }
-        if (item.type === "error") throw new Error(item.error || "Response failed.");
-      };
-      while (true) {
-        const { done, value } = await reader.read();
-        buffer += decoder.decode(value, { stream: !done });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        for (const line of lines) if (line.trim()) handle(JSON.parse(line) as StreamEvent);
-        if (done) break;
-      }
-      if (buffer.trim()) handle(JSON.parse(buffer) as StreamEvent);
-      if (!final) throw new Error("The assistant returned an empty response.");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Response failed.");
-      setMessages((current) => current.filter((item) => item.id !== assistantId));
-    } finally {
-      setMessages((current) => current.map((item) => item.id === assistantId ? { ...item, pending: false } : item));
-      setSending(false);
-      void refresh();
     }
+    if (!lastUser) return;
+
+    setMessages((current) =>
+      current.map((item) =>
+        item.id === target.id
+          ? { ...item, content: "", error: undefined, pending: true }
+          : item,
+      ),
+    );
+
+    await streamTurn(target.id, {
+      message: lastUser.content,
+      sessionId,
+      attachments: (lastUser.attachments ?? [])
+        .filter((item) => item.id)
+        .map((item) => ({ id: item.id })),
+    });
   };
 
   const submit = (event: FormEvent) => { event.preventDefault(); void send(input); };
@@ -527,8 +602,9 @@ export function SupportWidget({ config, parentOrigin }: Props) {
                     <button
                       key={prompt}
                       type="button"
-                      onClick={() => { setInput(prompt); requestAnimationFrame(resize); }}
-                      className="flex w-full items-center justify-between rounded-xl px-4 py-2.5 text-left text-[13px] font-medium text-neutral-700 transition-all hover:shadow-sm"
+                      disabled={sending}
+                      onClick={() => void send(prompt)}
+                      className="flex w-full items-center justify-between rounded-xl px-4 py-2.5 text-left text-[13px] font-medium text-neutral-700 transition-all hover:shadow-sm disabled:opacity-50"
                       style={{
                         background: "color-mix(in srgb, var(--interactive-primary) 8%, white)",
                         border: "1px solid color-mix(in srgb, var(--interactive-primary) 18%, white)",
@@ -544,7 +620,7 @@ export function SupportWidget({ config, parentOrigin }: Props) {
           ) : (
             <div className="no-scrollbar flex-1 overflow-y-auto">
               <div className="space-y-5 px-5 py-5">
-                {messages.map((message) => message.role === "user" ? (
+                {messages.map((message, index) => message.role === "user" ? (
                   <div key={message.id} className="flex justify-end">
                     <div className="max-w-[75%]">
                       {message.attachments ? <AttachmentList attachments={message.attachments} align="end" /> : null}
@@ -573,8 +649,28 @@ export function SupportWidget({ config, parentOrigin }: Props) {
                     </div>
                     <div className="min-w-0 flex-1 text-[15px] leading-relaxed text-[var(--text-primary)]">
                       {message.attachments ? <AttachmentList attachments={message.attachments} align="start" /> : null}
-                      <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{message.content}</Markdown>
+                      {message.content ? (
+                        <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{message.content}</Markdown>
+                      ) : null}
                       {message.pending ? <span className="ml-0.5 inline-block h-4 w-[2px] animate-pulse bg-[var(--interactive-primary)]" /> : null}
+                      {message.error && !message.pending ? (
+                        <div className="mt-2 flex flex-col items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-[12.5px] text-red-700" role="alert">
+                          <div className="flex items-start gap-2">
+                            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                            <span>{message.error}</span>
+                          </div>
+                          {!sending && index === messages.length - 1 ? (
+                            <button
+                              type="button"
+                              onClick={() => void retryMessage(index)}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[12px] font-medium text-neutral-800 transition-colors hover:bg-neutral-50"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              Retry
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </div>
                   </div>
                 ))}

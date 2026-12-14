@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
 const COOKIE_NAME = "orcha_support_visitor";
+const VISITOR_HEADER = "x-orcha-visitor-id";
 const MAX_AGE = 60 * 60 * 24 * 365;
 
 const FALLBACK_KEY = randomBytes(32).toString("hex");
@@ -45,46 +46,96 @@ function readCookie(header: string | null): string | undefined {
 }
 
 function valid(value: string): string | undefined {
-  const [id, signature] = decodeURIComponent(value).split(".");
-  if (!id || !signature || !/^[0-9a-f-]{36}$/i.test(id)) return;
-  const expected = Buffer.from(sign(id));
-  const received = Buffer.from(signature);
-  return expected.length === received.length && timingSafeEqual(expected, received) ? id : undefined;
+  try {
+    const [id, signature] = decodeURIComponent(value.trim()).split(".");
+    if (!id || !signature || !/^[0-9a-f-]{36}$/i.test(id)) return;
+    const expected = Buffer.from(sign(id));
+    const received = Buffer.from(signature);
+    return expected.length === received.length && timingSafeEqual(expected, received) ? id : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
-const requestVisitors = new WeakMap<Request, { id: string; setCookie?: string }>();
+function isHttpsRequest(request: Request): boolean {
+  const forwardedProto = request.headers
+    .get("x-forwarded-proto")
+    ?.split(",")[0]
+    ?.trim()
+    .toLowerCase();
+  if (forwardedProto) return forwardedProto === "https";
+  try {
+    return new URL(request.url).protocol === "https:";
+  } catch {
+    return process.env.NODE_ENV === "production";
+  }
+}
 
-export function resolveVisitor(request: Request): { id: string; setCookie?: string } {
+export type VisitorIdentity = {
+  id: string;
+  token: string;
+  setCookie?: string;
+};
+
+const requestVisitors = new WeakMap<Request, VisitorIdentity>();
+
+export function resolveVisitor(request: Request): VisitorIdentity {
   const cached = requestVisitors.get(request);
   if (cached) return cached;
 
   const current = readCookie(request.headers.get("cookie"));
-  const id = current ? valid(current) : undefined;
-  if (id) {
-    const existing = { id };
+  const cookieId = current ? valid(current) : undefined;
+  if (cookieId) {
+    const existing: VisitorIdentity = { id: cookieId, token: `${cookieId}.${sign(cookieId)}` };
     requestVisitors.set(request, existing);
     return existing;
   }
 
+  const headerId = (() => {
+    const raw = request.headers.get(VISITOR_HEADER);
+    return raw ? valid(raw) : undefined;
+  })();
+
+  const embedded = isHttpsRequest(request)
+    ? "; SameSite=None; Secure; Partitioned"
+    : "; SameSite=Lax";
+
+  if (headerId) {
+    const token = `${headerId}.${sign(headerId)}`;
+    const resolved: VisitorIdentity = {
+      id: headerId,
+      token,
+      setCookie: `${COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Max-Age=${MAX_AGE}${embedded}`,
+    };
+    requestVisitors.set(request, resolved);
+    return resolved;
+  }
+
   const nextId = randomUUID();
-  const embedded =
-    process.env.NODE_ENV === "production"
-      ? "; SameSite=None; Secure; Partitioned"
-      : "; SameSite=Lax";
-  const created = {
+  const token = `${nextId}.${sign(nextId)}`;
+  const created: VisitorIdentity = {
     id: nextId,
-    setCookie: `${COOKIE_NAME}=${encodeURIComponent(`${nextId}.${sign(nextId)}`)}; Path=/; HttpOnly; Max-Age=${MAX_AGE}${embedded}`,
+    token,
+    setCookie: `${COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Max-Age=${MAX_AGE}${embedded}`,
   };
   requestVisitors.set(request, created);
   return created;
 }
 
-export function responseHeaders(setCookie?: string, contentType?: string): Headers {
+export function responseHeaders(
+  visitorOrCookie?: VisitorIdentity | string,
+  contentType?: string,
+): Headers {
   const headers = new Headers({
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
   });
   if (contentType) headers.set("Content-Type", contentType);
-  if (setCookie) headers.set("Set-Cookie", setCookie);
+  if (typeof visitorOrCookie === "string") {
+    headers.set("Set-Cookie", visitorOrCookie);
+  } else if (visitorOrCookie) {
+    if (visitorOrCookie.setCookie) headers.set("Set-Cookie", visitorOrCookie.setCookie);
+    headers.set("X-Orcha-Visitor-Id", visitorOrCookie.token);
+  }
   return headers;
 }

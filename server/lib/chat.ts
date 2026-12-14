@@ -10,6 +10,7 @@ export type ChatMessage = {
   role: "user" | "assistant";
   content: string;
   attachments?: ChatAttachment[];
+  error?: string;
   pending?: boolean;
 };
 
