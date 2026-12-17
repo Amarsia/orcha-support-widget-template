@@ -1,8 +1,8 @@
 {
   "name": "Support Assistant",
   "description": "A concise and helpful customer support assistant.",
-  "provider": "openai",
-  "model": "gpt-6.2-sol",
+  "provider": "googlegenai",
+  "model": "gemini-4-hydrogen",
   "region": "provider_managed",
   "maxTokens": 4096,
   "outputType": "text"
